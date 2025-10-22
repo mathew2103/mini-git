@@ -13,3 +13,4 @@ if (!fs.existsSync(minigitPath)) {
 }
 
 module.exports = init;
+

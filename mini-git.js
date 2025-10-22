@@ -11,6 +11,11 @@ switch (cmd) {
   case 'add':
     require('./commands/add')(args.slice(1));
     break;
+  case 'commit':
+    const message = args.slice(1).join(" ");
+    require('./commands/commit')(message);
+    break;
+
   // ... other commands
   default:
     console.log("Unknown command:", cmd);
