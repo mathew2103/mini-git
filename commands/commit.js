@@ -57,7 +57,7 @@ function loadCommitHistory(commitLogPath) {
   // Iterate through array in reverse order to build the chain
   for (let i = commitLogArray.length - 1; i >= 0; i--) {
     const c = commitLogArray[i];
-    const node = new CommitNode(c.id, c.message, c.timestamp, c.files || null);
+    const node = new CommitNode(c.id, c.message, c.timestamp, c.files || {});
     node.next = head; // Point to previous (older) commit
     head = node; // This node becomes the new head
   }
@@ -90,9 +90,45 @@ function commit(message) {
     return;
   }
 
-  // Load current HEAD to check for changes
-  const commitLogPath = path.join(minigitPath, "commit_log.json");
-  const HEAD = loadCommitHistory(commitLogPath);
+  // Ensure branching meta exists or migrate from legacy layout
+  const branchesDir = path.join(minigitPath, "branches");
+  if (!fs.existsSync(branchesDir)) fs.mkdirSync(branchesDir, { recursive: true });
+  const metaPath = path.join(minigitPath, "meta.json");
+
+  // Migrate legacy single log to branches/main if meta is missing
+  if (!fs.existsSync(metaPath)) {
+    const legacyLogPath = path.join(minigitPath, "commit_log.json");
+    let legacyArray = [];
+    if (fs.existsSync(legacyLogPath)) {
+      try { legacyArray = JSON.parse(fs.readFileSync(legacyLogPath, "utf-8")); } catch (_) { legacyArray = []; }
+    }
+    const maxId = legacyArray.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0);
+    const metaInit = {
+      nextCommitId: (maxId || 0) + 1,
+      branches: { current: "main", list: ["main"] },
+    };
+    fs.writeFileSync(metaPath, JSON.stringify(metaInit, null, 2));
+    const mainLogPath = path.join(branchesDir, "main.json");
+    if (!fs.existsSync(mainLogPath)) {
+      fs.writeFileSync(mainLogPath, JSON.stringify(legacyArray, null, 2));
+    }
+  }
+
+  // Load current branch
+  const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
+  const currentBranch = meta.branches?.current || "main";
+  const branchLogPath = path.join(branchesDir, `${currentBranch}.json`);
+  if (!fs.existsSync(branchLogPath)) {
+    fs.writeFileSync(branchLogPath, JSON.stringify([], null, 2));
+    // ensure branch is listed
+    if (!meta.branches.list.includes(currentBranch)) {
+      meta.branches.list.push(currentBranch);
+      fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+    }
+  }
+
+  // Load current HEAD for this branch to check for changes
+  const HEAD = loadCommitHistory(branchLogPath);
 
   // Get previous commit's snapshot (if exists)
   const previousSnapshot = HEAD ? HEAD.snapshot : {};
@@ -122,6 +158,42 @@ function commit(message) {
       console.warn(`Warning: Tracked file missing: ${filePath}`);
     }
   });
+
+// ----- Consolidated DAG graph helpers -----
+function writeCommitToGraph(minigitPath, commitObj) {
+  const graphRoot = path.join(minigitPath, "graph");
+  if (!fs.existsSync(graphRoot)) fs.mkdirSync(graphRoot, { recursive: true });
+  const graphFile = path.join(graphRoot, "commits.json");
+  const perDir = path.join(graphRoot, "commits");
+
+  // Migrate existing per-commit files into commits.json once
+  if (!fs.existsSync(graphFile) && fs.existsSync(perDir)) {
+    try {
+      const files = fs.readdirSync(perDir).filter((f) => f.toLowerCase().endsWith('.json'));
+      const migrated = [];
+      for (const f of files) {
+        try {
+          const obj = JSON.parse(fs.readFileSync(path.join(perDir, f), 'utf-8'));
+          if (obj && typeof obj.id !== 'undefined') migrated.push(obj);
+        } catch (_) { /* ignore bad json */ }
+      }
+      migrated.sort((a, b) => (a.id || 0) - (b.id || 0));
+      fs.writeFileSync(graphFile, JSON.stringify(migrated, null, 2));
+    } catch (_) {
+      // fall through to create empty graph file
+    }
+  }
+
+  let arr = [];
+  if (fs.existsSync(graphFile)) {
+    try { arr = JSON.parse(fs.readFileSync(graphFile, 'utf-8')) || []; } catch { arr = []; }
+  }
+  // replace if id exists, else append
+  const idx = arr.findIndex((e) => e && e.id === commitObj.id);
+  if (idx >= 0) arr[idx] = commitObj; else arr.push(commitObj);
+  arr.sort((a, b) => (a.id || 0) - (b.id || 0));
+  fs.writeFileSync(graphFile, JSON.stringify(arr, null, 2));
+}
 
   // Check if there are any changes to commit
   if (changedFiles.length === 0) {
@@ -157,8 +229,23 @@ function commit(message) {
     node = node.next;
   }
 
-  // Write everything to single commit_log.json
-  fs.writeFileSync(commitLogPath, JSON.stringify(commitLogArray, null, 2));
+  // Write branch-specific log
+  fs.writeFileSync(branchLogPath, JSON.stringify(commitLogArray, null, 2));
+
+  // Bump global nextCommitId
+  const nextId = meta.nextCommitId || (commitId + 1);
+  meta.nextCommitId = Math.max(nextId, commitId + 1);
+  fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+
+  // Write DAG commit object with parent(s) into consolidated graph file
+  {
+    const parents = [];
+    if (newNode.next && typeof newNode.next.id !== 'undefined') {
+      parents.push(newNode.next.id);
+    }
+    const commitObject = { id: commitId, parents, timestamp, message: newNode.message };
+    writeCommitToGraph(minigitPath, commitObject);
+  }
 
   console.log(`✅ Commit ${commitId} saved: "${newNode.message}"`);
 }

@@ -38,6 +38,10 @@ mini-git <cmd>
 7. Diff
     - Shows difference in current working branch and main
     - Syntax: `mini-git diff`
+  
+8. Revert
+    - Revert branch to a previous commit
+    - Syntax: `mini-git revert <commit-id>`
     
 
 > <small>If something doesnt work, try running `npm link`. This refreshes the commands.</small>
