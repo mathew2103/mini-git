@@ -40,7 +40,7 @@ mini-git <cmd>
     - Syntax: `mini-git diff`
   
 8. Revert
-    - Revert to branch a previous commit
+    - Revert branch to a previous commit
     - Syntax: `mini-git revert <commit-id>`
     
 
