@@ -19,6 +19,10 @@ switch (cmd) {
     const name = args[1];
     require('./commands/branch')(name);
     break;
+  case 'merge':
+    const source = args[1];
+    require('./commands/merge')(source);
+    break;
   case 'remove':
     require('./commands/remove')(args.slice(1));
     break;
