@@ -26,6 +26,14 @@ switch (cmd) {
   case 'remove':
     require('./commands/remove')(args.slice(1));
     break;
+  case 'diff':
+      const commitId1 = args[1];
+      const commitId2 = args[2];
+      const diffOptions = {
+        unified: args.includes('--unified') || args.includes('-u')
+      };
+      require('./commands/diff')(commitId1, commitId2, diffOptions);
+      break;
 
   // ... other commands
   default:
