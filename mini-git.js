@@ -15,6 +15,10 @@ switch (cmd) {
     const message = args.slice(1).join(" ");
     require('./commands/commit')(message);
     break;
+  case 'branch':
+    const name = args[1];
+    require('./commands/branch')(name);
+    break;
   case 'remove':
     require('./commands/remove')(args.slice(1));
     break;
