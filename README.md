@@ -19,7 +19,7 @@ mini-git <cmd>
     - Starts tracking a file
     - Syntax: `mini-git add <path>`
 
-3. Remove (WIP)
+3. Remove
     - Stops tracking a file
     - Syntax: `mini-git remove <path>`
 
