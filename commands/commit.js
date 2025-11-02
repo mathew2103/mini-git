@@ -159,6 +159,42 @@ function commit(message) {
     }
   });
 
+// ----- Consolidated DAG graph helpers -----
+function writeCommitToGraph(minigitPath, commitObj) {
+  const graphRoot = path.join(minigitPath, "graph");
+  if (!fs.existsSync(graphRoot)) fs.mkdirSync(graphRoot, { recursive: true });
+  const graphFile = path.join(graphRoot, "commits.json");
+  const perDir = path.join(graphRoot, "commits");
+
+  // Migrate existing per-commit files into commits.json once
+  if (!fs.existsSync(graphFile) && fs.existsSync(perDir)) {
+    try {
+      const files = fs.readdirSync(perDir).filter((f) => f.toLowerCase().endsWith('.json'));
+      const migrated = [];
+      for (const f of files) {
+        try {
+          const obj = JSON.parse(fs.readFileSync(path.join(perDir, f), 'utf-8'));
+          if (obj && typeof obj.id !== 'undefined') migrated.push(obj);
+        } catch (_) { /* ignore bad json */ }
+      }
+      migrated.sort((a, b) => (a.id || 0) - (b.id || 0));
+      fs.writeFileSync(graphFile, JSON.stringify(migrated, null, 2));
+    } catch (_) {
+      // fall through to create empty graph file
+    }
+  }
+
+  let arr = [];
+  if (fs.existsSync(graphFile)) {
+    try { arr = JSON.parse(fs.readFileSync(graphFile, 'utf-8')) || []; } catch { arr = []; }
+  }
+  // replace if id exists, else append
+  const idx = arr.findIndex((e) => e && e.id === commitObj.id);
+  if (idx >= 0) arr[idx] = commitObj; else arr.push(commitObj);
+  arr.sort((a, b) => (a.id || 0) - (b.id || 0));
+  fs.writeFileSync(graphFile, JSON.stringify(arr, null, 2));
+}
+
   // Check if there are any changes to commit
   if (changedFiles.length === 0) {
     console.log("📝 No changes detected. Nothing to commit.");
@@ -201,20 +237,15 @@ function commit(message) {
   meta.nextCommitId = Math.max(nextId, commitId + 1);
   fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
 
-  // Write DAG commit object with parent(s)
-  const graphDir = path.join(minigitPath, "graph", "commits");
-  if (!fs.existsSync(graphDir)) fs.mkdirSync(graphDir, { recursive: true });
-  const parents = [];
-  if (newNode.next && typeof newNode.next.id !== 'undefined') {
-    parents.push(newNode.next.id);
+  // Write DAG commit object with parent(s) into consolidated graph file
+  {
+    const parents = [];
+    if (newNode.next && typeof newNode.next.id !== 'undefined') {
+      parents.push(newNode.next.id);
+    }
+    const commitObject = { id: commitId, parents, timestamp, message: newNode.message };
+    writeCommitToGraph(minigitPath, commitObject);
   }
-  const commitObject = {
-    id: commitId,
-    parents,
-    timestamp,
-    message: newNode.message,
-  };
-  fs.writeFileSync(path.join(graphDir, `${commitId}.json`), JSON.stringify(commitObject, null, 2));
 
   console.log(`✅ Commit ${commitId} saved: "${newNode.message}"`);
 }

@@ -154,16 +154,14 @@ function merge(sourceBranch) {
   meta.nextCommitId = commitId + 1;
   fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
 
-  // Persist DAG commit object with two parents
-  const graphDir = path.join(minigitPath, "graph", "commits");
-  if (!fs.existsSync(graphDir)) fs.mkdirSync(graphDir, { recursive: true });
+  // Persist DAG commit object with two parents into consolidated graph file
   const commitObject = {
     id: commitId,
     parents: [currentHead, sourceHead].filter(v => typeof v !== 'undefined' && v !== null),
     timestamp,
     message,
   };
-  fs.writeFileSync(path.join(graphDir, `${commitId}.json`), JSON.stringify(commitObject, null, 2));
+  writeCommitToGraph(minigitPath, commitObject);
 
   // Report
   console.log(`🔀 Merge complete. Created commit ${commitId} on '${currentBranch}'.`);
@@ -175,3 +173,37 @@ function merge(sourceBranch) {
 }
 
 module.exports = merge;
+
+// Reuse consolidated graph writer (duplicated minimal helper to avoid import cycles)
+function writeCommitToGraph(minigitPath, commitObj) {
+  const fs = require('fs');
+  const path = require('path');
+  const graphRoot = path.join(minigitPath, "graph");
+  if (!fs.existsSync(graphRoot)) fs.mkdirSync(graphRoot, { recursive: true });
+  const graphFile = path.join(graphRoot, "commits.json");
+  const perDir = path.join(graphRoot, "commits");
+
+  if (!fs.existsSync(graphFile) && fs.existsSync(perDir)) {
+    try {
+      const files = fs.readdirSync(perDir).filter((f) => f.toLowerCase().endsWith('.json'));
+      const migrated = [];
+      for (const f of files) {
+        try {
+          const obj = JSON.parse(fs.readFileSync(path.join(perDir, f), 'utf-8'));
+          if (obj && typeof obj.id !== 'undefined') migrated.push(obj);
+        } catch (_) {}
+      }
+      migrated.sort((a, b) => (a.id || 0) - (b.id || 0));
+      fs.writeFileSync(graphFile, JSON.stringify(migrated, null, 2));
+    } catch (_) {}
+  }
+
+  let arr = [];
+  if (fs.existsSync(graphFile)) {
+    try { arr = JSON.parse(fs.readFileSync(graphFile, 'utf-8')) || []; } catch { arr = []; }
+  }
+  const idx = arr.findIndex((e) => e && e.id === commitObj.id);
+  if (idx >= 0) arr[idx] = commitObj; else arr.push(commitObj);
+  arr.sort((a, b) => (a.id || 0) - (b.id || 0));
+  fs.writeFileSync(graphFile, JSON.stringify(arr, null, 2));
+}
