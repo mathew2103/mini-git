@@ -23,11 +23,14 @@ function add(filepaths) {
       trackedFiles = JSON.parse(fs.readFileSync(trackedFilesPath, "utf-8"));
     }
 
-    function addFile(file) {
+    function removeFile(file) {
       const relPath = path.relative(process.cwd(), file);
-      if (!trackedFiles.includes(relPath)) {
-        trackedFiles.push(relPath);
-        console.log(`Tracking: ${relPath}`);
+      const idx = trackedFiles.indexOf(relPath);
+      if (idx !== -1) {
+      trackedFiles.splice(idx, 1);
+      console.log(`Stopped tracking: ${relPath}`);
+      } else {
+      console.log(`Not tracking: ${relPath}`);
       }
     }
 
@@ -35,13 +38,13 @@ function add(filepaths) {
     if (stat.isDirectory()) {
       const files = fs.readdirSync(absoluteFilePath);
       files.forEach((f) => {
-        const fullPath = path.join(absoluteFilePath, f);
-        if (fs.statSync(fullPath).isFile()) {
-          addFile(fullPath);
-        }
+      const fullPath = path.join(absoluteFilePath, f);
+      if (fs.statSync(fullPath).isFile()) {
+        removeFile(fullPath);
+      }
       });
     } else if (stat.isFile()) {
-      addFile(absoluteFilePath);
+      removeFile(absoluteFilePath);
     } else {
       console.error(`Not a valid file or directory: ${filepath}`);
       continue;

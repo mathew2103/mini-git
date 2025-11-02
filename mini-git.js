@@ -15,6 +15,9 @@ switch (cmd) {
     const message = args.slice(1).join(" ");
     require('./commands/commit')(message);
     break;
+  case 'remove':
+    require('./commands/remove')(args.slice(1));
+    break;
 
   // ... other commands
   default:
