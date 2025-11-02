@@ -1,5 +1,39 @@
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+
+// ----- Helper to hash file content -----
+function hashContent(content) {
+  return crypto.createHash("sha256").update(content, "utf-8").digest("hex");
+}
+
+// ----- Helper to save content as object -----
+function saveObject(minigitPath, content) {
+  const hash = hashContent(content);
+  const objectsDir = path.join(minigitPath, "objects");
+  
+  // Create objects directory if it doesn't exist
+  if (!fs.existsSync(objectsDir)) {
+    fs.mkdirSync(objectsDir, { recursive: true });
+  }
+  
+  // Save content to objects/<hash>
+  const objectPath = path.join(objectsDir, hash);
+  if (!fs.existsSync(objectPath)) {
+    fs.writeFileSync(objectPath, content, "utf-8");
+  }
+  
+  return hash;
+}
+
+// ----- Helper to load content from hash -----
+function loadObject(minigitPath, hash) {
+  const objectPath = path.join(minigitPath, "objects", hash);
+  if (fs.existsSync(objectPath)) {
+    return fs.readFileSync(objectPath, "utf-8");
+  }
+  return null;
+}
 
 // ----- Singly Linked List Node -----
 class CommitNode {
@@ -7,8 +41,8 @@ class CommitNode {
     this.id = id;
     this.message = message;
     this.timestamp = timestamp;
-    this.snapshot = snapshot; // Map of filePath -> content
-    this.next = null;         // Points to previous commit
+    this.snapshot = snapshot;
+    this.next = null; // Points to previous commit
   }
 }
 
@@ -18,22 +52,17 @@ function loadCommitHistory(commitLogPath) {
 
   const commitLogArray = JSON.parse(fs.readFileSync(commitLogPath, "utf-8"));
   let head = null;
-  let prevNode = null;
 
-  // Reconstruct linked list from JSON array (latest commit last)
-  for (const c of commitLogArray) {
-    const snapshotPath = path.join(".minigit", "commits", `${c.id}.json`);
-    if (!fs.existsSync(snapshotPath)) continue;
-
-    const snapshotData = JSON.parse(fs.readFileSync(snapshotPath, "utf-8"));
-    const node = new CommitNode(c.id, c.message, c.timestamp, snapshotData.files);
-
-    if (prevNode) prevNode.next = node;
-    else head = node; // first node (oldest)
-    prevNode = node;
+  // Reconstruct linked list BACKWARDS (latest -> oldest)
+  // Iterate through array in reverse order to build the chain
+  for (let i = commitLogArray.length - 1; i >= 0; i--) {
+    const c = commitLogArray[i];
+    const node = new CommitNode(c.id, c.message, c.timestamp, c.files || null);
+    node.next = head; // Point to previous (older) commit
+    head = node; // This node becomes the new head
   }
 
-  return prevNode; // HEAD points to latest commit
+  return head; // HEAD points to latest commit node
 }
 
 // ----- Helper to get next commit ID -----
@@ -49,7 +78,6 @@ function commit(message) {
     return;
   }
 
-  // Load tracked files into a Set
   const trackedPath = path.join(minigitPath, "tracked.json");
   if (!fs.existsSync(trackedPath)) {
     console.error("No tracked files found. Use `mini-git add <file>` first.");
@@ -62,48 +90,74 @@ function commit(message) {
     return;
   }
 
-  // Build snapshot (Map) of filePath -> content
+  // Load current HEAD to check for changes
+  const commitLogPath = path.join(minigitPath, "commit_log.json");
+  const HEAD = loadCommitHistory(commitLogPath);
+
+  // Get previous commit's snapshot (if exists)
+  const previousSnapshot = HEAD ? HEAD.snapshot : {};
+
+  // Build complete snapshot with hashes and detect changes
   const snapshot = {};
+  const changedFiles = [];
+  const unchangedFiles = [];
+
   trackedFiles.forEach((filePath) => {
     const absPath = path.resolve(filePath);
     if (fs.existsSync(absPath)) {
-      snapshot[filePath] = fs.readFileSync(absPath, "utf-8");
+      const currentContent = fs.readFileSync(absPath, "utf-8");
+      const currentHash = saveObject(minigitPath, currentContent);
+      const previousHash = previousSnapshot[filePath];
+
+      // Always add hash to snapshot (we store hashes, not content)
+      snapshot[filePath] = currentHash;
+
+      // Track which files changed for reporting (compare hashes)
+      if (currentHash !== previousHash) {
+        changedFiles.push(filePath);
+      } else {
+        unchangedFiles.push(filePath);
+      }
     } else {
       console.warn(`Warning: Tracked file missing: ${filePath}`);
     }
   });
 
-  // Ensure commits folder exists
-  const commitsDir = path.join(minigitPath, "commits");
-  if (!fs.existsSync(commitsDir)) fs.mkdirSync(commitsDir);
+  // Check if there are any changes to commit
+  if (changedFiles.length === 0) {
+    console.log("📝 No changes detected. Nothing to commit.");
+    console.log(`Tracked files: ${trackedFiles.size}, Unchanged: ${unchangedFiles.length}`);
+    return;
+  }
 
-  // Load current HEAD from commit_log.json (linked list)
-  const commitLogPath = path.join(minigitPath, "commit_log.json");
-  const HEAD = loadCommitHistory(commitLogPath);
+  // Show what's being committed
+  console.log(`\n📦 Changes detected in ${changedFiles.length} file(s):`);
+  changedFiles.forEach((file) => console.log(`   - ${file}`));
+  if (unchangedFiles.length > 0) {
+    console.log(`\n✓ Skipped ${unchangedFiles.length} unchanged file(s)`);
+  }
 
-  // Create new commit node
+  // Create new commit node with complete snapshot
   const commitId = getNextCommitId(HEAD);
   const timestamp = new Date().toISOString();
   const newNode = new CommitNode(commitId, message || `Commit ${commitId}`, timestamp, snapshot);
-
-  // Link new node to previous HEAD
   newNode.next = HEAD || null;
 
-  // Save commit snapshot
-  const commitFile = path.join(commitsDir, `${commitId}.json`);
-  fs.writeFileSync(commitFile, JSON.stringify({ files: snapshot }, null, 2));
-
-  // Update commit_log.json (serialize linked list to array)
+  // Serialize linked list to array (INCLUDING snapshot files)
+  // Traverse from latest (newNode) to oldest, and push to array
   let commitLogArray = [];
   let node = newNode;
   while (node) {
-    commitLogArray.unshift({
+    commitLogArray.push({
       id: node.id,
       timestamp: node.timestamp,
       message: node.message,
+      files: node.snapshot || {},
     });
     node = node.next;
   }
+
+  // Write everything to single commit_log.json
   fs.writeFileSync(commitLogPath, JSON.stringify(commitLogArray, null, 2));
 
   console.log(`✅ Commit ${commitId} saved: "${newNode.message}"`);
