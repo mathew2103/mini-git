@@ -19,9 +19,29 @@ function revert(commitId) {
     return;
   }
 
-  const commitLogPath = path.join(minigitPath, "commit_log.json");
+  const metaPath = path.join(minigitPath, "meta.json");
+  if (!fs.existsSync(metaPath)) {
+    console.error("Repository metadata not found. Run `mini-git init` first.");
+    return;
+  }
+
+  let meta;
+  try {
+    meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
+  } catch (err) {
+    console.error("Failed to read meta.json:", err.message);
+    return;
+  }
+
+  const branch = meta?.branches?.current;
+  if (!branch) {
+    console.error("Current branch not set in meta.json.");
+    return;
+  }
+
+  const commitLogPath = path.join(minigitPath, "branches", `${branch}.json`);
   if (!fs.existsSync(commitLogPath)) {
-    console.error("No commits found. Nothing to revert to.");
+    console.error(`No commits found for branch '${branch}'.`);
     return;
   }
 
