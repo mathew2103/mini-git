@@ -5,7 +5,6 @@ const cmd = args[0];
 
 switch (cmd) {
   case 'init':
-    console.log('wow')
      require('./commands/init')();
     break;
   case 'add':
@@ -34,6 +33,11 @@ switch (cmd) {
       };
       require('./commands/diff')(commitId1, commitId2, diffOptions);
       break;
+
+  case 'revert':
+    const commitId = args[1];
+    require('./commands/revert')(commitId);
+    break;
 
   // ... other commands
   default:
