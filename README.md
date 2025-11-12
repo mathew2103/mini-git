@@ -45,3 +45,8 @@ mini-git <cmd>
     
 
 > <small>If something doesnt work, try running `npm link`. This refreshes the commands.</small>
+
+<!---
+MrShah
+ApnaClg GOAT
+-->
